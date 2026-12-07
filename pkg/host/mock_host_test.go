@@ -363,6 +363,34 @@ func TestStop_ImmediateAsRoot(t *testing.T) {
 	})
 }
 
+func TestStop_DelayExpires(t *testing.T) {
+	mockey.PatchConvey("Stop dispatches after delay expires", t, func() {
+		mockey.Mock(stdos.Geteuid).To(func() int { return 0 }).Build()
+
+		type stopCall struct {
+			ctx context.Context
+			cmd string
+		}
+		calls := make(chan stopCall, 1)
+		mockey.Mock(runStop).To(func(ctx context.Context, cmd string) error {
+			calls <- stopCall{ctx: ctx, cmd: cmd}
+			return nil
+		}).Build()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		require.NoError(t, Stop(ctx, WithDelaySeconds(1)))
+
+		select {
+		case call := <-calls:
+			assert.True(t, call.ctx == ctx)
+			assert.Equal(t, "sudo systemctl stop gpud", call.cmd)
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for delayed stop")
+		}
+	})
+}
+
 // --- runStop tests ---
 
 func TestRunStop_WithInvalidCommand(t *testing.T) {
@@ -601,7 +629,7 @@ func TestEventConstants(t *testing.T) {
 
 func TestBootTime_ZeroValue(t *testing.T) {
 	mockey.PatchConvey("BootTime returns zero when boot time is 0", t, func() {
-		saved := currentBootTimeUnixSeconds
+		saved := BootTimeUnixSeconds()
 		defer func() { currentBootTimeUnixSeconds = saved }()
 
 		currentBootTimeUnixSeconds = 0
@@ -612,7 +640,7 @@ func TestBootTime_ZeroValue(t *testing.T) {
 
 func TestBootTime_NonZero(t *testing.T) {
 	mockey.PatchConvey("BootTime returns correct time for non-zero", t, func() {
-		saved := currentBootTimeUnixSeconds
+		saved := BootTimeUnixSeconds()
 		defer func() { currentBootTimeUnixSeconds = saved }()
 
 		currentBootTimeUnixSeconds = 1700000000 // Nov 14, 2023
